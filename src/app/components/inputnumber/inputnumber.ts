@@ -953,8 +953,14 @@ export class InputNumber implements ControlValueAccessor {
                     // Replace character
                     const charIndex = currencyCharIndex >= selectionStart ? currencyCharIndex - 1 : suffixCharIndex >= selectionStart ? suffixCharIndex : inputValue.length;
 
-                    newValueStr = inputValue.slice(0, selectionStart) + text + inputValue.slice(selectionStart + text.length, charIndex) + inputValue.slice(charIndex);
-                    this.updateValue(event, newValueStr, text, operation);
+                    // newValueStr = inputValue.slice(0, selectionStart) + text + inputValue.slice(selectionStart + text.length, charIndex) + inputValue.slice(charIndex);
+                    newValueStr = inputValue.slice(0, selectionStart) + text + inputValue.slice(selectionStart, charIndex) + inputValue.slice(charIndex);
+
+                    const cutOffAmount = maxFractionDigits - this.getDecimalLength(newValueStr);
+                    if (cutOffAmount < 0) {
+                        newValueStr = newValueStr.slice(0, cutOffAmount - this.suffixChar.length);
+                    }
+                    this.updateValue(event, newValueStr + this.suffixChar, text, operation);
                 } else {
                     // Insert character like normal
                     const charIndex = currencyCharIndex >= selectionStart ? currencyCharIndex - 1 : suffixCharIndex >= selectionStart ? suffixCharIndex : inputValue.length;
@@ -1138,7 +1144,7 @@ export class InputNumber implements ControlValueAccessor {
         let currentLength = inputValue.length;
 
         if (newValue !== valueStr) {
-            newValue = this.concatValues(newValue, valueStr);
+            newValue = this.fixMinFractionDigits(this.concatValues(newValue, valueStr));
         }
 
         if (currentLength === 0) {
@@ -1172,11 +1178,12 @@ export class InputNumber implements ControlValueAccessor {
                 this.input.nativeElement.setSelectionRange(selectionEnd, selectionEnd);
             } else if (newLength === currentLength) {
                 if (operation === 'insert' || operation === 'delete-back-single') {
-                    const replacedGroupWithDecimal = this._decimal.test(insertedValueStr) && this._group.test(inputValue.slice(selectionStart - 1, selectionEnd));
+                    const isDecimal = this._decimal.test(insertedValueStr);
                     this._decimal.lastIndex = 0;
+                    const replacedGroupWithDecimal = isDecimal && this._group.test(inputValue.slice(selectionStart - 1, selectionEnd));
                     this._group.lastIndex = 0;
-                    const addedLeadingZero = this.getLeadingZeroes(valueStr) && selectionStart < newValue.length - this.getDecimalLength(newValue);
-                    if (addedLeadingZero || replacedGroupWithDecimal) {
+                    const replacedLeadingZero = !isDecimal && this.getLeadingZeroes(valueStr) && selectionStart < newValue.length - this.getDecimalLength(newValue);
+                    if (replacedLeadingZero || replacedGroupWithDecimal) {
                         this.input.nativeElement.setSelectionRange(selectionEnd, selectionEnd);
                     } else {
                         this.input.nativeElement.setSelectionRange(selectionEnd + 1, selectionEnd + 1);
@@ -1235,6 +1242,24 @@ export class InputNumber implements ControlValueAccessor {
         }
 
         return 0;
+    }
+
+    fixMinFractionDigits(value: string) {
+        if (this.minFractionDigits > 0) {
+            const decimalLength = this.getDecimalLength(value);
+            let withoutDecimals = value.slice(0, value.length - decimalLength) || '0' + this._decimalChar;
+            if (!withoutDecimals.endsWith(this._decimalChar)) {
+                withoutDecimals += this._decimalChar;
+            }
+
+            const decimals = value
+                .slice(value.length - decimalLength)
+                .replace(/0*$/g, '')
+                .padEnd(this.minFractionDigits, '0');
+            return withoutDecimals + decimals;
+        } else {
+            return value;
+        }
     }
 
     onInputFocus(event) {
