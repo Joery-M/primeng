@@ -313,6 +313,11 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
      */
     @Input() mode: string | any = 'decimal';
     /**
+     * Allow comma or period on the keyboard to act as a decimal
+     * @group Props
+     */
+    @Input() anyDecimal: boolean = true;
+    /**
      * The currency to use in currency formatting. Possible values are the ISO 4217 currency codes, such as "USD" for the US dollar, "EUR" for the euro, or "CNY" for the Chinese RMB. There is no default value; if the style is "currency", the currency property must be provided.
      * @group Props
      */
@@ -450,6 +455,8 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
 
     _decimalChar: string = '';
 
+    _anyDecimal: RegExp;
+
     _group: any;
 
     _minusSign: any;
@@ -525,7 +532,7 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
             useGrouping: this.useGrouping,
             minimumFractionDigits: validatedMinFractionDigits,
             maximumFractionDigits: maxFractionDigits
-        };
+        } as Intl.NumberFormatOptions;
     }
 
     constructParser() {
@@ -541,6 +548,7 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
         this._currency = this.getCurrencyExpression();
         this._decimal = this.getDecimalExpression();
         this._decimalChar = this.getDecimalChar();
+        this._anyDecimal = /[.,]/g;
         this._suffix = this.getSuffixExpression();
         this._prefix = this.getPrefixExpression();
         this._index = (d: any) => index.get(d);
@@ -681,6 +689,37 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
         }
 
         return null;
+    }
+
+    getLeadingZeroes(text) {
+        let filteredText = text
+            .replace(this._suffix, '')
+            .replace(this._prefix, '')
+            .trim()
+            .replace(/\s/g, '')
+            .replace(this._currency, '')
+            .replace(this._group, '')
+            .replace(this._minusSign, '-')
+            .replace(this._decimal, '.')
+            .replace(this._numeral, this._index);
+
+        if (filteredText) {
+            if (filteredText === '-')
+                // Minus sign
+                return 0;
+
+            let leadingZeroes = 0;
+            for (let i = 0; i < filteredText.length; i++) {
+                const element = filteredText[i];
+                if (element !== '0') {
+                    leadingZeroes = i;
+                    break;
+                }
+            }
+            return leadingZeroes;
+        }
+
+        return 0;
     }
 
     repeat(event: Event, interval: number | null, dir: number) {
@@ -871,6 +910,7 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
 
                     const deleteChar = inputValue.charAt(selectionStart - 1);
                     const { decimalCharIndex, decimalCharIndexWithoutPrefix } = this.getDecimalCharIndexes(inputValue);
+                    const minFractionDigits = this.numberFormat.resolvedOptions().minimumFractionDigits;
 
                     if (this.isNumeralChar(deleteChar)) {
                         const decimalLength = this.getDecimalLength(inputValue);
@@ -881,7 +921,7 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
                         } else if (this._decimal.test(deleteChar)) {
                             this._decimal.lastIndex = 0;
 
-                            if (decimalLength) {
+                            if (decimalLength && minFractionDigits) {
                                 this.input?.nativeElement.setSelectionRange(selectionStart - 1, selectionStart - 1);
                             } else {
                                 newValueStr = inputValue.slice(0, selectionStart - 1) + inputValue.slice(selectionStart);
@@ -917,6 +957,7 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
                     }
                     const deleteChar = inputValue.charAt(selectionStart);
                     const { decimalCharIndex, decimalCharIndexWithoutPrefix } = this.getDecimalCharIndexes(inputValue);
+                    const minFractionDigits = this.numberFormat.resolvedOptions().minimumFractionDigits;
 
                     if (this.isNumeralChar(deleteChar)) {
                         const decimalLength = this.getDecimalLength(inputValue);
@@ -927,7 +968,7 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
                         } else if (this._decimal.test(deleteChar)) {
                             this._decimal.lastIndex = 0;
 
-                            if (decimalLength) {
+                            if (decimalLength && minFractionDigits) {
                                 this.input?.nativeElement.setSelectionRange(selectionStart + 1, selectionStart + 1);
                             } else {
                                 newValueStr = inputValue.slice(0, selectionStart) + inputValue.slice(selectionStart + 1);
@@ -978,8 +1019,13 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
 
         let code = event.which || event.keyCode;
         let char = String.fromCharCode(code);
-        let isDecimalSign = this.isDecimalSign(char);
+        let isDecimalSign = this.isDecimalSign(char, true);
         const isMinusSign = this.isMinusSign(char);
+
+        if (isDecimalSign && !this.isDecimalSign(char)) {
+            char = this._decimalChar;
+            code = char.charCodeAt(0);
+        }
 
         if (code != 13) {
             event.preventDefault();
@@ -1047,7 +1093,11 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
         return false;
     }
 
-    isDecimalSign(char: string) {
+    isDecimalSign(char: string, any = false) {
+        if (any && this.anyDecimal && this._anyDecimal.test(char)) {
+            this._anyDecimal.lastIndex = 0;
+            return true;
+        }
         if (this._decimal.test(char)) {
             this._decimal.lastIndex = 0;
             return true;
@@ -1125,10 +1175,24 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
             const operation = selectionStart !== selectionEnd ? 'range-insert' : 'insert';
 
             if (decimalCharIndex > 0 && selectionStart > decimalCharIndex) {
-                if (selectionStart + text.length - (decimalCharIndex + 1) <= maxFractionDigits) {
+                // selectionStart + text.length - (decimalCharIndex + 1) <= maxFractionDigits
+                if (this.getDecimalLength(inputValue) >= maxFractionDigits) {
+                    // Replace character
                     const charIndex = currencyCharIndex >= selectionStart ? currencyCharIndex - 1 : suffixCharIndex >= selectionStart ? suffixCharIndex : inputValue.length;
 
-                    newValueStr = inputValue.slice(0, selectionStart) + text + inputValue.slice(selectionStart + text.length, charIndex) + inputValue.slice(charIndex);
+                    // newValueStr = inputValue.slice(0, selectionStart) + text + inputValue.slice(selectionStart + text.length, charIndex) + inputValue.slice(charIndex);
+                    newValueStr = inputValue.slice(0, selectionStart) + text + inputValue.slice(selectionStart, charIndex) + inputValue.slice(charIndex);
+
+                    const cutOffAmount = maxFractionDigits - this.getDecimalLength(newValueStr);
+                    if (cutOffAmount < 0) {
+                        newValueStr = newValueStr.slice(0, cutOffAmount - this.suffixChar.length);
+                    }
+                    this.updateValue(event, newValueStr + this.suffixChar, text, operation);
+                } else {
+                    // Insert character like normal
+                    const charIndex = currencyCharIndex >= selectionStart ? currencyCharIndex - 1 : suffixCharIndex >= selectionStart ? suffixCharIndex : inputValue.length;
+
+                    newValueStr = inputValue.slice(0, selectionStart) + text + inputValue.slice(selectionStart, charIndex) + inputValue.slice(charIndex);
                     this.updateValue(event, newValueStr, text, operation);
                 }
             } else {
@@ -1151,7 +1215,14 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
             return text + value.slice(end);
         } else if (end === value.length) {
             return value.slice(0, start) + text;
+        } else if (this._group.test(value.charAt(end)) && this._decimal.test(text)) {
+            this._group.lastIndex = 0;
+            this._decimal.lastIndex = 0;
+            // [123][.][,456] > 123.456
+            return value.slice(0, start) + text + value.slice(end + 1);
         } else {
+            this._group.lastIndex = 0;
+            this._decimal.lastIndex = 0;
             return value.slice(0, start) + text + value.slice(end);
         }
     }
@@ -1243,6 +1314,7 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
     resetRegex() {
         this._numeral.lastIndex = 0;
         this._decimal.lastIndex = 0;
+        this._anyDecimal.lastIndex = 0;
         this._group.lastIndex = 0;
         this._minusSign.lastIndex = 0;
     }
@@ -1308,7 +1380,7 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
         let currentLength = inputValue.length;
 
         if (newValue !== valueStr) {
-            newValue = this.concatValues(newValue, valueStr as string);
+            newValue = this.fixMinFractionDigits(this.concatValues(newValue, valueStr as string));
         }
 
         if (currentLength === 0) {
@@ -1348,8 +1420,18 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
                 selectionEnd = sRegex.lastIndex + tRegex.lastIndex;
                 this.input.nativeElement.setSelectionRange(selectionEnd, selectionEnd);
             } else if (newLength === currentLength) {
-                if (operation === 'insert' || operation === 'delete-back-single') this.input.nativeElement.setSelectionRange(selectionEnd + 1, selectionEnd + 1);
-                else if (operation === 'delete-single') this.input.nativeElement.setSelectionRange(selectionEnd - 1, selectionEnd - 1);
+                if (operation === 'insert' || operation === 'delete-back-single') {
+                    const isDecimal = this._decimal.test(insertedValueStr);
+                    this._decimal.lastIndex = 0;
+                    const replacedGroupWithDecimal = isDecimal && this._group.test(inputValue.slice(selectionStart - 1, selectionEnd));
+                    this._group.lastIndex = 0;
+                    const replacedLeadingZero = !isDecimal && this.getLeadingZeroes(valueStr) && selectionStart < newValue.length - this.getDecimalLength(newValue);
+                    if (replacedLeadingZero || replacedGroupWithDecimal) {
+                        this.input.nativeElement.setSelectionRange(selectionEnd, selectionEnd);
+                    } else {
+                        this.input.nativeElement.setSelectionRange(selectionEnd + 1, selectionEnd + 1);
+                    }
+                } else if (operation === 'delete-single') this.input.nativeElement.setSelectionRange(selectionEnd - 1, selectionEnd - 1);
                 else if (operation === 'delete-range' || operation === 'spin') this.input.nativeElement.setSelectionRange(selectionEnd, selectionEnd);
             } else if (operation === 'delete-back-single') {
                 let prevChar = inputValue.charAt(selectionEnd - 1);
@@ -1407,6 +1489,24 @@ export class InputNumber extends BaseInput<InputNumberPassThrough> {
         }
 
         return 0;
+    }
+
+    fixMinFractionDigits(value: string) {
+        if (this.minFractionDigits !== undefined && this.minFractionDigits > 0) {
+            const decimalLength = this.getDecimalLength(value);
+            let withoutDecimals = value.slice(0, value.length - decimalLength) || '0' + this._decimalChar;
+            if (!withoutDecimals.endsWith(this._decimalChar)) {
+                withoutDecimals += this._decimalChar;
+            }
+
+            const decimals = value
+                .slice(value.length - decimalLength)
+                .replace(/0*$/g, '')
+                .padEnd(this.minFractionDigits, '0');
+            return withoutDecimals + decimals;
+        } else {
+            return value;
+        }
     }
 
     onInputFocus(event: Event) {
